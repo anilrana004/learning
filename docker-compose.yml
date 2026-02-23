@@ -1,0 +1,87 @@
+# ============================================
+# docker-compose.yml — Full Stack Orchestration
+# ============================================
+# Run:  docker-compose up -d
+# Stop: docker-compose down
+# Logs: docker-compose logs -f
+# ============================================
+
+services:
+  # ── MongoDB ──
+  mongo:
+    image: mongo:7
+    container_name: nexuscore-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    environment:
+      - MONGO_INITDB_DATABASE=nexuscore
+    networks:
+      - nexuscore-net
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ── Express API Server ──
+  api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: nexuscore-api
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      - NODE_ENV=production
+      - PORT=5000
+      - MONGODB_URI=mongodb://mongo:27017/nexuscore
+      - JWT_SECRET=nexuscore-jwt-secret-change-in-production
+      - JWT_REFRESH_SECRET=nexuscore-refresh-secret-change-in-production
+      - JWT_EXPIRE=15m
+      - JWT_REFRESH_EXPIRE=7d
+      - CLIENT_URL=http://localhost:3000
+      - RATE_LIMIT_WINDOW=15
+      - RATE_LIMIT_MAX=100
+    networks:
+      - nexuscore-net
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:5000/api/health || exit 1
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # ── Next.js Client ──
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=http://localhost:5000/api
+    container_name: nexuscore-client
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_API_URL=http://localhost:5000/api
+    networks:
+      - nexuscore-net
+
+volumes:
+  mongo-data:
+    driver: local
+
+networks:
+  nexuscore-net:
+    driver: bridge
